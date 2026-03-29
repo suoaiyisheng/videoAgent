@@ -11,8 +11,10 @@
 
 import hashlib
 import os
+import uuid
 from datetime import datetime
 
+from langfuse.langchain import CallbackHandler
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
 
@@ -124,8 +126,16 @@ def run_pipeline(video_path: str) -> AgentState:
         "error": None,
     }
 
+    trace_id = uuid.uuid5(uuid.NAMESPACE_DNS, task_id).hex
+    langfuse_handler = CallbackHandler(
+        public_key=os.environ.get("LANGFUSE_PUBLIC_KEY", "pk-lf-videoagent-local"),
+        secret_key=os.environ.get("LANGFUSE_SECRET_KEY", "sk-lf-videoagent-local"),
+        host=os.environ.get("LANGFUSE_HOST", "http://localhost:3000"),
+        trace_id=trace_id,
+    )
     config = {
         "configurable": {"thread_id": task_id},
+        "callbacks": [langfuse_handler],
         "metadata": {"task_id": task_id, "pipeline_version": "V4.3"},
         "tags": ["videoagent"],
     }

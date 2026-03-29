@@ -226,11 +226,14 @@ def _parse_batch_result(raw, shots: list[ShotData]) -> list[tuple[str, str]]:
         )
 
     # 以 shot_id 为 key 建立映射，防止 LLM 返回顺序错乱
+    # state_check 字段（V4.4 CoT 推理）仅用于调试，不存入 ShotData
     result_map: dict[str, tuple[str, str]] = {}
     for item in data:
         sid = str(item.get("shot_id", "")).zfill(2)
         image_prompt = item.get("image_prompt", "")
         video_prompt = item.get("video_prompt", "")
+        if item.get("state_check"):
+            print(f"[architect][state_check] 分镜 {sid}: {item['state_check']}")
         if image_prompt and video_prompt:
             result_map[sid] = (image_prompt, video_prompt)
 

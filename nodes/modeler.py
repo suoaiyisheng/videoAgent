@@ -100,12 +100,17 @@ def modeler_node(state: AgentState) -> dict:
     response = _invoke()
     identity_anchors = _parse_anchors(response.content)
 
-    # 顺序重新编号（参考图1、参考图2…），并用 first_shot_id 回查 ref_image_path
+    # 顺序重新编号（参考图1、参考图2…），优先用 best_solo_shot_id 回查 ref_image_path
     shot_frame_map = {s["shot_id"]: s.get("frame_path", "") for s in shots}
     for i, anchor in enumerate(identity_anchors, start=1):
         anchor["id"] = f"参考图{i}"
+        solo_shot_id = str(anchor.get("best_solo_shot_id", "")).zfill(2)
         first_shot_id = str(anchor.get("first_shot_id", "")).zfill(2)
-        anchor["ref_image_path"] = shot_frame_map.get(first_shot_id, "")
+        # 优先取单人镜头帧，回退到初次出现帧
+        ref_path = shot_frame_map.get(solo_shot_id, "") or shot_frame_map.get(first_shot_id, "")
+        anchor["ref_image_path"] = ref_path
+        if solo_shot_id != first_shot_id and ref_path:
+            print(f"[modeler] 参考图{i} 使用单人镜头 shot_{solo_shot_id} 作为参考帧")
 
     # 写入磁盘缓存
     os.makedirs(os.path.dirname(cache_path), exist_ok=True)
