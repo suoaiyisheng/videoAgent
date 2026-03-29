@@ -169,6 +169,27 @@ def _extract_subject_images(prompt: str, ref_map: dict[str, str]) -> list[str]:
 
 def _generate_image(prompt: str, out_path: str, subject_images: list[str] | None = None) -> None:
     """
+    文生图入口，根据 IMAGE_BACKEND 环境变量分发至对应后端。
+
+    IMAGE_BACKEND=volcengine（默认）→ _generate_image_volcengine()
+    IMAGE_BACKEND=openrouter         → _generate_image_openrouter()
+
+    Args:
+        prompt:         image_prompt 文本。
+        out_path:       输出 PNG 文件路径。
+        subject_images: 角色参考图本地路径列表（openrouter 后端暂不支持，会打印警告）。
+    """
+    backend = os.getenv("IMAGE_BACKEND", "volcengine").strip().lower()
+    if backend == "openrouter":
+        if subject_images:
+            print(f"[synthesis][WARN] IMAGE_BACKEND=openrouter 暂不支持 subject_reference，参考图注入将被忽略")
+        _generate_image_openrouter(prompt, out_path)
+    else:
+        _generate_image_volcengine(prompt, out_path, subject_images)
+
+
+def _generate_image_volcengine(prompt: str, out_path: str, subject_images: list[str] | None = None) -> None:
+    """
     调用 Volcengine 文生图接口，将生成的图像保存至本地。
     若提供 subject_images，将以 subject_reference 参数注入角色参考图锁定外貌。
 
@@ -195,7 +216,6 @@ def _generate_image(prompt: str, out_path: str, subject_images: list[str] | None
     }
 
     if subject_images:
-        # 多图参考：按 image_prompt 中参考图N 出现顺序传入，API 字段为 image（array）
         ref_image_list = []
         for img_path in subject_images:
             with open(img_path, "rb") as f:
@@ -217,14 +237,68 @@ def _generate_image(prompt: str, out_path: str, subject_images: list[str] | None
 
     data = response.json().get("data", [])
     if not data:
-        raise RuntimeError("Volcengine 文生图返回空数据")
+        raise RuntimeError("Volcengine 文生图��回空数据")
 
     b64 = data[0].get("b64_json") or ""
     if not b64:
-        # 降级：尝试 url 字段
         url = data[0].get("url", "")
         if not url:
             raise RuntimeError("Volcengine 文生图响应缺少 b64_json 和 url 字段")
+        img_bytes = requests.get(url, timeout=60).content
+    else:
+        img_bytes = base64.b64decode(b64)
+
+    with open(out_path, "wb") as f:
+        f.write(img_bytes)
+
+
+def _generate_image_openrouter(prompt: str, out_path: str) -> None:
+    """
+    调用 OpenRouter google/gemini-2.5-flash-image 文生图接口，将生成图像保存至本地。
+
+    API: POST https://openrouter.ai/api/v1/images/generations
+    鉴权: Bearer OPENROUTER_API_KEY
+
+    Args:
+        prompt:   image_prompt 文本。
+        out_path: 输出 PNG 文件路径。
+
+    Raises:
+        RuntimeError: API 返回非 2xx 或响应缺少图像数据时抛出。
+    """
+    api_key = os.getenv("OPENROUTER_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("环境变量 OPENROUTER_API_KEY 未设置")
+
+    model = os.getenv("OPENROUTER_IMAGE_MODEL", _DEFAULT_OPENROUTER_IMAGE_MODEL)
+
+    response = requests.post(
+        f"{_OPENROUTER_ENDPOINT}/images/generations",
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+        json={
+            "model": model,
+            "prompt": prompt,
+            "n": 1,
+            "response_format": "b64_json",
+        },
+        timeout=120,
+    )
+
+    if not response.ok:
+        raise RuntimeError(f"OpenRouter 文生图失败 ({response.status_code}): {response.text}")
+
+    data = response.json().get("data", [])
+    if not data:
+        raise RuntimeError("OpenRouter 文生图返回空数据")
+
+    b64 = data[0].get("b64_json") or ""
+    if not b64:
+        url = data[0].get("url", "")
+        if not url:
+            raise RuntimeError("OpenRouter 文生图响应缺少 b64_json 和 url 字段")
         img_bytes = requests.get(url, timeout=60).content
     else:
         img_bytes = base64.b64decode(b64)
